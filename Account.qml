@@ -176,6 +176,12 @@ Item {
   property int _pauseMinutes: 0
   property int _controlDesired: -1
   property bool _scheduleRecovery: false
+  property bool _recoverOnScheduleFail: false
+
+  function clearActionStatus() {
+    actionStatusTimer.stop()
+    actionStatus = ""
+  }
 
   function setting(name, fallback) {
     var value = settings ? settings[name] : undefined
@@ -211,7 +217,7 @@ Item {
     initialized = false
     // A new identity has not been polled yet, whatever the old one had done.
     attempted = false
-    actionStatus = ""
+    clearActionStatus()
     // The displayed fields too: leaving these meant the panel showed the old
     // account's status and "Open folder" opened the PREVIOUS account's sync
     // directory -- the exact leak this function exists to prevent.
@@ -375,7 +381,7 @@ Item {
     var parsed = Model.parseStatus(raw)
     if (!parsed.ok) {
       lastError = parsed.lastError || "Failed to read OneDrive status"
-      return
+      return false
     }
     // The helper reports which config directory it actually read. A reply from a
     // different one describes a different account, and applying it would put
@@ -389,7 +395,7 @@ Item {
       // a reason other than the startup race -- a normalisation difference, say
       // -- that is a bug that must be visible rather than a mystery.
       lastError = "OneDrive status came from " + reported + ", not " + confdir
-      return
+      return false
     }
     var wasFailed = serviceFailed
     var wasResync = resyncRequired
@@ -455,6 +461,7 @@ Item {
       report("storage", "OneDrive storage almost full", "Almost full",
         Model.freeText(usedBytes, quotaBytes, quotaKnown) + " of "
           + Model.formatBytes(quotaBytes) + " remains.")
+    return true
   }
 
   // Reached when the status process stopped without an exit -- it could not be
@@ -468,6 +475,7 @@ Item {
     _statusSettledRun = run
     statusWatchdog.stop()
     refreshing = false
+    clearActionStatus()
     if (_pendingGeneration === generation) {
       attempted = true
       lastError = reason
@@ -605,16 +613,17 @@ Item {
       } else if (_pauseMinutes > 0) {
         var minutes = _pauseMinutes
         _pauseMinutes = 0
-        scheduleResume(minutes)
+        scheduleResume(minutes, false)
       } else {
         requestRefresh()
       }
     }
   }
 
-  function scheduleResume(minutes) {
+  function scheduleResume(minutes, recoverOnFailure) {
     _timerOutput = ""
     _timerError = ""
+    _recoverOnScheduleFail = recoverOnFailure === true
     scheduleTimerProcess.command = Commands.scheduleResume(resumeUnit, service, minutes)
     _scheduleRun += 1
     scheduleWatchdog.restart()
@@ -765,12 +774,10 @@ Item {
     running: false
     command: []
     stdout: StdioCollector {
-      id: statusStdout
       waitForEnd: true
       onStreamFinished: root._statusOutput = text
     }
     stderr: StdioCollector {
-      id: statusStderr
       waitForEnd: true
       onStreamFinished: root._statusError = text
     }
@@ -800,18 +807,20 @@ Item {
         // account's. Everything the normal path clears must still be cleared, or
         // a pending cloud request keeps holding the global semaphore until the
         // next routine poll.
+        root.clearActionStatus()
         root._activeCloudMode = ""
         root._cloudRequested = ""
         root._quotaRetryQueued = false
         root.pollFinished(root.service)
         return
       }
-      var stdout = String(statusStdout.text || root._statusOutput || "")
-      var stderr = String(statusStderr.text || root._statusError || "")
-      if (exitCode === 0) root.applyStatus(stdout)
+      var stdout = String(root._statusOutput || "")
+      var stderr = String(root._statusError || "")
+      var applied = false
+      if (exitCode === 0) applied = root.applyStatus(stdout)
       else root.lastError = root.elideStatus(stderr || stdout || "Could not read OneDrive status")
       if (cloudMode !== "") {
-        if (exitCode !== 0) root.actionStatus = root.lastError
+        if (!applied) root.actionStatus = root.lastError
         else if (cloudMode === "quota")
           root.actionStatus = root.quotaError === "" ? "Storage refreshed" : root.quotaError
         else root.actionStatus = root.syncStatusError === ""
@@ -856,14 +865,22 @@ Item {
     if (run !== _scheduleRun || _scheduleSettledRun === run) return
     _scheduleSettledRun = run
     scheduleWatchdog.stop()
-    var stdout = String(timerStdout.text || _timerOutput || "")
-    var stderr = String(timerStderr.text || _timerError || "")
+    var recover = _recoverOnScheduleFail
+    _recoverOnScheduleFail = false
+    var stdout = String(_timerOutput || "")
+    var stderr = String(_timerError || "")
     if (exitCode !== 0) {
       lastError = elideStatus(stderr || stdout || "Could not schedule OneDrive resume")
-      actionStatus = "Timed pause failed; resuming syncing…"
-      _scheduleRecovery = true
-      // Recovery starts the SAME service the pause stopped.
-      runControl(Commands.control("start", root.service, root.scope), 1)
+      if (recover) {
+        actionStatus = "Timed pause failed; resuming syncing…"
+        actionStatusTimer.restart()
+        _scheduleRecovery = true
+        // Recovery starts the SAME service the pause stopped.
+        runControl(Commands.control("start", root.service, root.scope), 1)
+      } else {
+        clearActionStatus()
+        requestRefresh()
+      }
     } else {
       lastError = ""
       actionStatus = "Timed pause scheduled"
@@ -877,12 +894,10 @@ Item {
     running: false
     command: []
     stdout: StdioCollector {
-      id: timerStdout
       waitForEnd: true
       onStreamFinished: root._timerOutput = text
     }
     stderr: StdioCollector {
-      id: timerStderr
       waitForEnd: true
       onStreamFinished: root._timerError = text
     }
@@ -904,12 +919,13 @@ Item {
     controlWatchdog.stop()
     var desired = root._controlDesired
     root._controlDesired = -1
-    var stdout = String(controlStdout.text || root._controlOutput || "")
-    var stderr = String(controlStderr.text || root._controlError || "")
+    var stdout = String(root._controlOutput || "")
+    var stderr = String(root._controlError || "")
     if (exitCode !== 0) {
       root._desired = -1
       root._pauseMinutes = 0
       root._scheduleRecovery = false
+      root.clearActionStatus()
       root.lastError = root.elideStatus(stderr || stdout || "OneDrive service command failed")
     } else {
       root.lastError = ""
@@ -921,7 +937,7 @@ Item {
       if (desired === 0 && root._pauseMinutes > 0) {
         var minutes = root._pauseMinutes
         root._pauseMinutes = 0
-        root.scheduleResume(minutes)
+        root.scheduleResume(minutes, true)
       } else if (root._scheduleRecovery) {
         root._scheduleRecovery = false
         root.actionStatus = "Timed pause failed; syncing resumed"
@@ -936,12 +952,10 @@ Item {
     running: false
     command: []
     stdout: StdioCollector {
-      id: controlStdout
       waitForEnd: true
       onStreamFinished: root._controlOutput = text
     }
     stderr: StdioCollector {
-      id: controlStderr
       waitForEnd: true
       onStreamFinished: root._controlError = text
     }

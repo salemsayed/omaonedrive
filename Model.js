@@ -49,19 +49,24 @@ function defaultStatus() {
   }
 }
 
+function failedStatus(message) {
+  var failed = defaultStatus()
+  failed.ok = false
+  failed.lastError = message || "Failed to parse OneDrive status"
+  return failed
+}
+
 function parseStatus(raw) {
   var text = String(raw || "").trim()
-  if (text === "") return defaultStatus()
+  if (text === "") return failedStatus("Empty OneDrive status")
   try {
     var parsed = JSON.parse(text)
-    if (!parsed || typeof parsed !== "object") return defaultStatus()
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return failedStatus("Invalid OneDrive status")
     parsed.files = Array.isArray(parsed.files) ? parsed.files : []
     return parsed
   } catch (error) {
-    var failed = defaultStatus()
-    failed.ok = false
-    failed.lastError = "Failed to parse OneDrive status"
-    return failed
+    return failedStatus("Failed to parse OneDrive status")
   }
 }
 

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import qs.Commons
 import "../../"
 import "../../ServiceLink.js" as ServiceLink
 
@@ -171,6 +172,7 @@ Item {
     }
   }
   Component { id: serviceComponent; Service {} }
+  Component { id: statusBadgeComponent; StatusBadge {} }
   // The built-in bar's facade answers serviceFor(); a replacement bar's does not.
   QtObject { id: builtinBar; property var shell: QtObject { function serviceFor(id) { return svc } } }
   QtObject { id: replacementBar; property var shell: QtObject { function serviceFor(id) { return null } } }
@@ -2687,7 +2689,56 @@ Item {
         harness.drain(harness.statusPayload({}))
       }
 
-      else if (s >= 235) {
+      else if (s === 235) {
+        console.log("StatusBadge pulses via Timer and resets on stop, hide and reduceMotion")
+        Style.reduceMotion = false
+        harness.badge = statusBadgeComponent.createObject(harness, {
+          visible: true, pulsing: true, pulseInterval: 180
+        })
+        harness.check(harness.badge.pulseActive && harness.badge.opacity === 1.0,
+          "pulsing badge starts at full opacity")
+      }
+
+      else if (s === 239) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "pulsing badge dims on timer tick")
+        harness.badge.pulsing = false
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "stopping pulse resets opacity and phase")
+        harness.badge.pulsing = true
+        harness.check(harness.badge.opacity === 1.0,
+          "restarting pulse begins at full opacity")
+      }
+
+      else if (s === 243) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "restarted pulse dims again")
+        harness.badge.visible = false
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "hiding badge stops pulse and resets opacity and phase")
+        harness.badge.visible = true
+      }
+
+      else if (s === 247) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "shown badge resumes pulsing")
+        Style.reduceMotion = true
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "reduceMotion stops pulse and resets opacity and phase")
+      }
+
+      else if (s === 251) {
+        harness.check(harness.badge.opacity === 1.0,
+          "reduceMotion keeps badge at full opacity across timer interval")
+        Style.reduceMotion = false
+        harness.badge.destroy()
+        harness.badge = null
+      }
+
+      else if (s >= 252) {
         // The count is printed so tests/run can tell "every check passed" from
         // "no check ran": a qml that exits 0 without executing the harness, or a
         // step loop that stops early, both used to read as success.
@@ -2700,6 +2751,7 @@ Item {
     }
   }
 
+  property var badge: null
   property string polled: ""
   property string second: ""
   property int notifyBefore: 0

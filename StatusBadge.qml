@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons
 
 Item {
   id: root
@@ -10,9 +11,14 @@ Item {
   property color background: "transparent"
   property string fontFamily: ""
   property bool pulsing: false
+  property int pulseInterval: 750
+  readonly property bool pulseActive: root.pulsing && root.visible && !Style.reduceMotion
+  property bool _pulseDim: false
 
   width: badgeSize
   height: badgeSize
+  opacity: pulseActive && _pulseDim ? 0.4 : 1.0
+  onPulseActiveChanged: if (!pulseActive) _pulseDim = false
 
   Rectangle {
     anchors.fill: parent
@@ -33,10 +39,11 @@ Item {
     verticalAlignment: Text.AlignVCenter
   }
 
-  SequentialAnimation on opacity {
-    running: root.pulsing
-    loops: Animation.Infinite
-    NumberAnimation { to: 0.25; duration: 500 }
-    NumberAnimation { to: 1.0; duration: 500 }
+  // Discrete low-rate opacity toggle avoids VSync-rate bar repaints.
+  Timer {
+    interval: root.pulseInterval
+    repeat: true
+    running: root.pulseActive
+    onTriggered: root._pulseDim = !root._pulseDim
   }
 }

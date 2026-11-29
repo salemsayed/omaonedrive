@@ -788,6 +788,19 @@ Panel {
     }
   }
 
+  component GlyphSpinner: RotationAnimation {
+    property Item glyph: null
+    property bool active: false
+    target: glyph
+    property: "rotation"
+    running: active && root.opened && glyph !== null && glyph.visible && !Style.reduceMotion
+    from: 0
+    to: 360
+    duration: 900
+    loops: Animation.Infinite
+    onRunningChanged: if (!running && glyph) glyph.rotation = 0
+  }
+
   component ActionRow: CursorSurface {
     id: actionRow
 
@@ -800,7 +813,6 @@ Panel {
     readonly property bool keyboardEnabled: actionEnabled
     signal activated()
     function keyboardActivate() { if (actionEnabled) activated() }
-    onSpinningChanged: { if (!spinning) actionRowGlyph.rotation = 0 }
 
     foreground: root.foreground
     hasCursor: (actionMouse.containsMouse || root.cursorItem === actionRow) && actionEnabled
@@ -836,13 +848,7 @@ Panel {
         font.pixelSize: Style.font.icon
         Layout.alignment: Qt.AlignVCenter
 
-        RotationAnimation on rotation {
-          running: actionRow.spinning
-          from: 0
-          to: 360
-          duration: 900
-          loops: Animation.Infinite
-        }
+        GlyphSpinner { glyph: actionRowGlyph; active: actionRow.spinning }
       }
 
       ColumnLayout {
@@ -1062,7 +1068,6 @@ Panel {
     readonly property bool keyboardEnabled: enabled
     signal activated()
     function keyboardActivate() { if (enabled) activated() }
-    onSpinningChanged: { if (!spinning) actionChipGlyph.rotation = 0 }
 
     foreground: root.foreground
     bordered: true
@@ -1086,13 +1091,7 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
 
-        RotationAnimation on rotation {
-          running: actionChip.spinning
-          from: 0
-          to: 360
-          duration: 900
-          loops: Animation.Infinite
-        }
+        GlyphSpinner { glyph: actionChipGlyph; active: actionChip.spinning }
       }
 
       Text {
@@ -1136,7 +1135,6 @@ Panel {
     readonly property bool keyboardEnabled: actionEnabled
     signal activated()
     function keyboardActivate() { if (actionEnabled) activated() }
-    onSpinningChanged: { if (!spinning) compactActionGlyph.rotation = 0 }
 
     foreground: root.foreground
     current: selected
@@ -1164,13 +1162,7 @@ Panel {
         font.pixelSize: Style.font.bodySmall
         Layout.alignment: Qt.AlignVCenter
 
-        RotationAnimation on rotation {
-          running: compactRow.spinning
-          from: 0
-          to: 360
-          duration: 900
-          loops: Animation.Infinite
-        }
+        GlyphSpinner { glyph: compactActionGlyph; active: compactRow.spinning }
       }
 
       Text {

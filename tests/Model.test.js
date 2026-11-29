@@ -9,10 +9,16 @@ test("status parser accepts valid data and fails closed", () => {
     running: true,
     files: [{ name: "report.pdf" }]
   }))
+  assert.equal(parsed.ok, true)
   assert.equal(parsed.installed, true)
   assert.equal(parsed.files.length, 1)
-  assert.equal(Model.parseStatus("broken").ok, false)
-  assert.deepEqual(Model.parseStatus("").files, [])
+
+  for (const bad of ["", "   \n\t ", null, undefined, "null", "[]", "123", "\"ok\"", "broken"]) {
+    const failed = Model.parseStatus(bad)
+    assert.equal(failed.ok, false, `expected ok=false for ${JSON.stringify(bad)}`)
+    assert.ok(failed.lastError.length > 0, `expected lastError for ${JSON.stringify(bad)}`)
+    assert.deepEqual(failed.files, [])
+  }
 })
 
 test("file kinds and glyphs cover common content", () => {

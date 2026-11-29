@@ -276,7 +276,10 @@ def service_state(service, scope=USER_SCOPE, query=True):
   # query=False describes a unit we may not report on as unavailable.
   properties = (unit_properties(
     service,
-    ["LoadState", "ActiveState", "SubState", "UnitFileState", "Result", "ExecMainCode", "ExecMainStatus"],
+    [
+      "LoadState", "ActiveState", "SubState", "UnitFileState",
+      "Result", "ExecMainCode", "ExecMainStatus", "InvocationID",
+    ],
     scope,
   ) if query else None) or {}
   properties = {key: values[0] for key, values in properties.items()}
@@ -299,6 +302,7 @@ def service_state(service, scope=USER_SCOPE, query=True):
     "serviceExitStatus": exit_status,
     "serviceFailed": failed,
     "resyncRequired": failed and exit_status == 126,
+    "invocationId": properties.get("InvocationID", ""),
   }
 
 
@@ -736,6 +740,8 @@ ERROR_DETAIL_RE = re.compile(r"^\s*Error (Message|Reason|Code):\s*(.+)$", re.IGN
 # monitoring is unavailable for some account types; the client falls back to
 # interval polling), so they are not worth an attention state or activity row.
 BENIGN_ERROR_MARKERS = ("websocket", "notsupported", "unable to send notification")
+PASS_ABORT_MARKERS = ("sync aborted", "was interrupted (sigterm)", "fatal:")
+RETRYING_STAGE = "Connection interrupted · retrying…"
 
 # The client uploads inotify-detected local changes outside a full sync pass,
 # without the "Starting a sync"/"complete" bracket. A progress line older than
@@ -772,7 +778,7 @@ def parse_sync_stage(message):
   lowered = text.lower()
   if "internet connectivity to microsoft onedrive service has been interrupted" in lowered \
       or "retrying the respective microsoft graph api call" in lowered:
-    return "Connection interrupted · retrying…"
+    return RETRYING_STAGE
   if "performing a full scan of online data to ensure consistent local state" in lowered:
     return "Preparing full reconciliation…"
   if "fetching items from the onedrive api" in lowered \
@@ -802,7 +808,7 @@ def parse_sync_stage(message):
   return ""
 
 
-def journal_state(service, now=None, scope=USER_SCOPE):
+def journal_state(service, now=None, scope=USER_SCOPE, invocation_id=""):
   now = int(time.time()) if now is None else now
   exit_code, output = command_output(
     ["journalctl", *scope_flags(scope), "--unit", service, "--lines", "120", "--no-pager", "--output", "json"],
@@ -822,19 +828,24 @@ def journal_state(service, now=None, scope=USER_SCOPE):
   if exit_code != 0:
     return result
 
-  last_start = 0
-  last_complete = 0
-  last_error = 0
-  last_reauth = 0
-  last_transfer_ts = 0
+  no_pos = (0, 0)
+  pass_start = no_pos
+  pass_complete = no_pos
+  pass_abort = no_pos
+  last_complete = no_pos
+  last_error = no_pos
+  last_reauth = no_pos
+  last_transfer_pos = no_pos
   last_transfer = None
-  last_stage_ts = 0
+  last_stage_pos = no_pos
   last_stage = ""
-  live_start = 0
-  live_done = 0
-  live_progress = 0
+  live_start = no_pos
+  live_done = no_pos
+  pass_live_done = no_pos
+  live_progress = no_pos
+  sync_events = []
   error_events = []
-  for line in output.splitlines():
+  for index, line in enumerate(output.splitlines(), 1):
     try:
       row = json.loads(line)
     except json.JSONDecodeError:
@@ -844,74 +855,88 @@ def journal_state(service, now=None, scope=USER_SCOPE):
       timestamp = int(row.get("__REALTIME_TIMESTAMP", 0)) // 1_000_000
     except (TypeError, ValueError):
       timestamp = 0
+    pos = (timestamp, index) if timestamp > 0 else no_pos
+    row_invocation = str(row.get("_SYSTEMD_INVOCATION_ID", "") or "")
+    same_invocation = not invocation_id or not row_invocation or row_invocation == invocation_id
     lowered = message.lower()
     detail = ERROR_DETAIL_RE.match(message)
-    if detail and error_events and timestamp - error_events[-1]["ts"] <= 5:
-      merged = error_events[-1]["text"].rstrip() + " " + re.sub(r"\s+", " ", detail.group(2)).strip()
-      error_events[-1]["text"] = merged[:180]
+    if detail and error_events and timestamp - error_events[-1][1]["ts"] <= 5:
+      merged = error_events[-1][1]["text"].rstrip() + " " + re.sub(r"\s+", " ", detail.group(2)).strip()
+      error_events[-1][1]["text"] = merged[:180]
       continue
     transfer = parse_transfer(message)
-    if transfer and timestamp >= last_transfer_ts:
-      last_transfer_ts = timestamp
+    if same_invocation and transfer and pos >= last_transfer_pos:
+      last_transfer_pos = pos
       last_transfer = transfer
     if TRANSFER_DONE_RE.match(message):
-      live_done = max(live_done, timestamp)
-    elif transfer:
-      live_progress = max(live_progress, timestamp)
-    if "new items to upload to microsoft onedrive" in lowered:
-      live_start = max(live_start, timestamp)
+      live_done = max(live_done, pos)
+      if same_invocation:
+        pass_live_done = max(pass_live_done, pos)
+    elif same_invocation and transfer:
+      live_progress = max(live_progress, pos)
+    if same_invocation and "new items to upload to microsoft onedrive" in lowered:
+      live_start = max(live_start, pos)
     stage = parse_sync_stage(message)
-    if stage and timestamp >= last_stage_ts:
-      last_stage_ts = timestamp
+    if same_invocation and stage and pos >= last_stage_pos:
+      last_stage_pos = pos
       last_stage = stage
-    if "starting a sync with microsoft onedrive" in lowered or "syncing changes from microsoft onedrive" in lowered:
-      last_start = max(last_start, timestamp)
+    if same_invocation and (
+      "starting a sync with microsoft onedrive" in lowered
+      or "syncing changes from microsoft onedrive" in lowered
+    ):
+      pass_start = max(pass_start, pos)
     if "sync with microsoft onedrive is complete" in lowered:
-      last_complete = max(last_complete, timestamp)
+      last_complete = max(last_complete, pos)
+      if same_invocation:
+        pass_complete = max(pass_complete, pos)
       if timestamp > 0:
-        result["events"].append({"kind": "sync", "ts": timestamp, "text": "Sync complete"})
+        sync_events.append((pos, {"kind": "sync", "ts": timestamp, "text": "Sync complete"}))
+    if same_invocation and any(marker in lowered for marker in PASS_ABORT_MARKERS):
+      pass_abort = max(pass_abort, pos)
     if any(marker in lowered for marker in ("error:", "fatal:", "sync aborted", "requires a --resync", "integrity failure")):
       cleaned_message = re.sub(r"\s+", " ", message).strip()[:180]
       if timestamp > 0:
-        error_events.append({"kind": "error", "ts": timestamp, "text": cleaned_message})
+        error_events.append((pos, {"kind": "error", "ts": timestamp, "text": cleaned_message}))
     if any(marker in lowered for marker in (
       "issue a --reauth",
       "fresh auth token is needed",
       "reauthenticate this client",
     )):
-      last_reauth = max(last_reauth, timestamp)
+      last_reauth = max(last_reauth, pos)
 
+  recovery_pos = max(last_complete, live_done)
   kept_errors = [
-    event for event in error_events
+    (pos, event) for pos, event in error_events
     if not any(marker in event["text"].lower() for marker in BENIGN_ERROR_MARKERS)
   ]
-  for event in kept_errors:
-    event["recovered"] = last_complete >= event["ts"]
-  result["events"].extend(kept_errors)
+  for pos, event in kept_errors:
+    event["recovered"] = recovery_pos > pos
+  all_events = sync_events + kept_errors
   if kept_errors:
-    newest = max(kept_errors, key=lambda event: event["ts"])
-    last_error = newest["ts"]
+    last_error, newest = max(kept_errors, key=lambda entry: entry[0])
     result["lastError"] = newest["text"]
 
-  result["events"] = sorted(result["events"], key=lambda event: event["ts"], reverse=True)[:MAX_SERVICE_EVENTS]
-  pass_syncing = last_start > last_complete
+  result["events"] = [
+    event for _, event in sorted(all_events, key=lambda entry: entry[0], reverse=True)[:MAX_SERVICE_EVENTS]
+  ]
+  pass_syncing = pass_start > max(pass_complete, pass_abort)
   live_evidence = max(live_start, live_progress)
   live_syncing = (
     not pass_syncing
-    and live_evidence > max(live_done, last_complete)
-    and now - live_evidence <= LIVE_TRANSFER_STALE_SEC
+    and live_evidence > max(pass_live_done, pass_complete, pass_abort)
+    and now - live_evidence[0] <= LIVE_TRANSFER_STALE_SEC
   )
-  result["lastSyncTs"] = last_complete if pass_syncing else max(last_complete, live_done)
+  result["lastSyncTs"] = last_complete[0] if pass_syncing else max(last_complete[0], live_done[0])
   result["syncing"] = pass_syncing or live_syncing
   result["reauthRequired"] = last_reauth > last_complete
   if last_transfer and (
-    (pass_syncing and last_transfer_ts >= last_start)
-    or (live_syncing and last_transfer_ts >= live_evidence)
+    (pass_syncing and last_transfer_pos >= pass_start)
+    or (live_syncing and last_transfer_pos >= live_evidence)
   ):
     result["transferDirection"], result["transferFile"], result["transferPercent"] = last_transfer
-  if (pass_syncing and last_stage_ts >= last_start) or (live_syncing and last_stage_ts >= live_evidence):
+  if (pass_syncing and last_stage_pos >= pass_start) or (live_syncing and last_stage_pos >= live_evidence):
     result["syncStage"] = last_stage
-  if last_complete >= last_error:
+  if recovery_pos > last_error:
     result["lastError"] = ""
   return result
 
@@ -1065,7 +1090,12 @@ def status_text(installed, authenticated, service, journal, resume_at=0):
     return "Service unavailable"
   if service["resyncRequired"]:
     return "Resync required"
-  if service["serviceFailed"] or journal["lastError"]:
+  retrying = (
+    service["running"]
+    and journal["syncing"]
+    and journal.get("syncStage") == RETRYING_STAGE
+  )
+  if service["serviceFailed"] or (journal["lastError"] and not retrying):
     return "Attention needed"
   if service["activeState"] == "activating":
     return "Starting…"
@@ -1076,8 +1106,8 @@ def status_text(installed, authenticated, service, journal, resume_at=0):
   if not service["running"]:
     return "Sync paused"
   if journal["syncing"]:
-    if journal.get("syncStage") == "Connection interrupted · retrying…":
-      return journal["syncStage"]
+    if journal.get("syncStage") == RETRYING_STAGE:
+      return RETRYING_STAGE
     transfer_file = journal.get("transferFile", "")
     if transfer_file:
       text = journal.get("transferDirection", "Syncing") + " " + transfer_file
@@ -1118,6 +1148,7 @@ def build_status(args):
   sync_dir = config["syncDir"]
   authenticated = confdir is not None and (confdir / "refresh_token").is_file()
   service = service_state(args.service, args.scope, query=not foreign)
+  invocation_id = service.pop("invocationId", "")
   # Each account schedules its own transient resume unit, so the caller names it.
   # Without the flag only the plain service has a well-known one --
   # DEFAULT_RESUME_UNIT starts onedrive.service, so its pending time belongs to
@@ -1131,7 +1162,9 @@ def build_status(args):
       DEFAULT_RESUME_UNIT if args.service == DEFAULT_SERVICE else ""
     )
   resume_at = resume_timer_state(resume_unit_name(resume_unit)) if resume_unit else 0
-  journal = journal_state(args.service, scope=args.scope) if service["serviceAvailable"] else {
+  journal = journal_state(
+    args.service, scope=args.scope, invocation_id=invocation_id
+  ) if service["serviceAvailable"] else {
     "syncing": False,
     "lastSyncTs": 0,
     "lastError": "",

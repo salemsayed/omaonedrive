@@ -135,15 +135,8 @@ BarWidget {
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           anchors.bottomMargin: Style.space(3)
-          color: root.syncing ? Color.accent : root.iconColor
+          color: root.iconColor
           visible: root.active && root.badgeKind === ""
-
-          SequentialAnimation on opacity {
-            running: root.syncing
-            loops: Animation.Infinite
-            NumberAnimation { to: 0.25; duration: 500 }
-            NumberAnimation { to: 1.0; duration: 500 }
-          }
         }
 
         StatusBadge {

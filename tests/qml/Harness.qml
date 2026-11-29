@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import qs.Commons
 import "../../"
 import "../../ServiceLink.js" as ServiceLink
 
@@ -171,6 +172,7 @@ Item {
     }
   }
   Component { id: serviceComponent; Service {} }
+  Component { id: statusBadgeComponent; StatusBadge {} }
   // The built-in bar's facade answers serviceFor(); a replacement bar's does not.
   QtObject { id: builtinBar; property var shell: QtObject { function serviceFor(id) { return svc } } }
   QtObject { id: replacementBar; property var shell: QtObject { function serviceFor(id) { return null } } }
@@ -2600,6 +2602,7 @@ Item {
       }
 
       else if (s === 228) {
+
         console.log("Service.initialized forwards the selected account's initialized flag")
         svc.applyDiscovery([
           { service: "onedrive@a.service", instance: "a", confdir: "/c/a", description: "A" },
@@ -2621,7 +2624,144 @@ Item {
           "Service.initialized flips true once the newly selected account reports")
       }
 
-      else if (s >= 229) {
+      else if (s === 229) {
+        console.log("Account clears stale actionStatus, avoids stale stdout, and skips recovery on already-paused timer failure")
+        harness.drain(harness.statusPayload({ confdir: "/c/a", syncDir: "/d/a" }))
+        svc.accounts[0].refresh(false)
+        harness.finishStatus("onedrive@a.service", harness.statusPayload({
+          confdir: "/c/a", syncDir: "/d/a", running: true, activeState: "active" }))
+        svc.accounts[0].checkQuota()
+        harness.check(svc.accounts[0].actionStatus !== "",
+          "cloud check sets in-progress actionStatus")
+        var qproc = harness.statusProcessFor("onedrive@a.service")
+        if (qproc) qproc.failToStart()
+      }
+
+      else if (s === 230) {
+        harness.check(svc.accounts[0].actionStatus === ""
+            && svc.accounts[0].lastError !== "",
+          "abandonStatus clears actionStatus so lastError is visible")
+        svc.accounts[0].checkQuota()
+        svc.accounts[0].discardInFlight()
+        harness.finishStatus("onedrive@a.service", harness.statusPayload({ confdir: "/c/a" }))
+        harness.check(svc.accounts[0].actionStatus === "",
+          "discarded-generation status exit clears actionStatus")
+        svc.accounts[0].refresh(false)
+        var sproc = harness.statusProcessFor("onedrive@a.service")
+        if (sproc) sproc.finish(1)
+        harness.check(svc.accounts[0].lastError === "Could not read OneDrive status",
+          "status exit without streamFinished ignores stale stdout: " + svc.accounts[0].lastError)
+        svc.accounts[0].checkQuota()
+        var badCloud = harness.statusProcessFor("onedrive@a.service")
+        if (badCloud) badCloud.finish(0, "")
+        harness.check(svc.accounts[0].lastError !== ""
+            && svc.accounts[0].actionStatus === svc.accounts[0].lastError,
+          "cloud check exiting 0 with empty stdout surfaces error instead of success: " + svc.accounts[0].actionStatus)
+      }
+
+      else if (s === 231) {
+        harness.drain("")
+        svc.accounts[0].refresh(false)
+        harness.finishStatus("onedrive@a.service", harness.statusPayload({
+          confdir: "/c/a", syncDir: "/d/a", running: true, activeState: "active" }))
+        svc.accounts[0].pauseFor(30)
+        harness.drain("")
+      }
+
+      else if (s === 232) { harness.drain("") }
+
+      else if (s === 233) {
+        var sched = Quickshell.running()
+        for (var i = 0; i < sched.length; i++) {
+          if ((sched[i].command || []).indexOf("systemd-run") !== -1) sched[i].finish(1, "")
+        }
+        harness.check(harness.liveWith("systemctl --user start onedrive@a.service").length === 1
+            && svc.accounts[0].actionStatus === "Timed pause failed; resuming syncing…",
+          "failed schedule after stopping a running account attempts recovery")
+        var rec = Quickshell.running()
+        for (var j = 0; j < rec.length; j++) {
+          if ((rec[j].command || []).join(" ").indexOf("start onedrive@a.service") !== -1) rec[j].finish(1, "")
+        }
+        harness.check(svc.accounts[0].actionStatus === ""
+            && svc.accounts[0].lastError !== "",
+          "failed control clears actionStatus so lastError is visible")
+      }
+
+      else if (s === 234) {
+        harness.drain("")
+        svc.accounts[0].refresh(false)
+        harness.finishStatus("onedrive@a.service", harness.statusPayload({
+          confdir: "/c/a", syncDir: "/d/a", running: false, activeState: "inactive" }))
+        harness.check(svc.accounts[0].active === false, "account starts already paused")
+        svc.accounts[0].pauseFor(15)
+        harness.drain("")
+      }
+
+      else if (s === 235) {
+        harness.check(harness.liveWith("systemd-run").length === 1,
+          "timed pause on already-paused account schedules resume directly")
+        var sched2 = Quickshell.running()
+        for (var k = 0; k < sched2.length; k++) {
+          if ((sched2[k].command || []).indexOf("systemd-run") !== -1) sched2[k].finish(1, "")
+        }
+        harness.check(harness.liveWith("systemctl --user start onedrive@a.service").length === 0
+            && svc.accounts[0].active === false
+            && svc.accounts[0].actionStatus === ""
+            && svc.accounts[0].lastError !== "",
+          "failed resume schedule on already-paused account does not start syncing")
+        harness.drain(harness.statusPayload({}))
+      }
+
+      else if (s === 236) {
+        console.log("StatusBadge pulses via Timer and resets on stop, hide and reduceMotion")
+        Style.reduceMotion = false
+        harness.badge = statusBadgeComponent.createObject(harness, {
+          visible: true, pulsing: true, pulseInterval: 180
+        })
+        harness.check(harness.badge.pulseActive && harness.badge.opacity === 1.0,
+          "pulsing badge starts at full opacity")
+      }
+
+      else if (s === 240) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "pulsing badge dims on timer tick")
+        harness.badge.pulsing = false
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "stopping pulse resets opacity and phase")
+        harness.badge.pulsing = true
+        harness.check(harness.badge.opacity === 1.0,
+          "restarting pulse begins at full opacity")
+      }
+
+      else if (s === 244) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "restarted pulse dims again")
+        harness.badge.visible = false
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "hiding badge stops pulse and resets opacity and phase")
+        harness.badge.visible = true
+      }
+
+      else if (s === 248) {
+        harness.check(Math.abs(harness.badge.opacity - 0.4) < 0.01,
+          "shown badge resumes pulsing")
+        Style.reduceMotion = true
+        harness.check(!harness.badge.pulseActive && harness.badge.opacity === 1.0
+            && !harness.badge._pulseDim,
+          "reduceMotion stops pulse and resets opacity and phase")
+      }
+
+      else if (s === 252) {
+        harness.check(harness.badge.opacity === 1.0,
+          "reduceMotion keeps badge at full opacity across timer interval")
+        Style.reduceMotion = false
+        harness.badge.destroy()
+        harness.badge = null
+      }
+
+      else if (s >= 253) {
         // The count is printed so tests/run can tell "every check passed" from
         // "no check ran": a qml that exits 0 without executing the harness, or a
         // step loop that stops early, both used to read as success.
@@ -2634,6 +2774,7 @@ Item {
     }
   }
 
+  property var badge: null
   property string polled: ""
   property string second: ""
   property int notifyBefore: 0

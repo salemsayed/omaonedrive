@@ -295,6 +295,7 @@ UnitFileState=$enabled
 Result=${FAKE_RESULT:-success}
 ExecMainCode=exited
 ExecMainStatus=${FAKE_EXIT_STATUS:-0}
+InvocationID=${FAKE_INVOCATION_ID:-}
 OUT
     ;;
   *) exit 1 ;;
@@ -314,8 +315,15 @@ fi
 cat <<'OUT'
 {"MESSAGE":"Sync with Microsoft OneDrive is complete","__REALTIME_TIMESTAMP":"1786788000000000"}
 OUT
+if [[ ${FAKE_EXTRA_SYNC:-0} == 1 ]]; then
+  echo '{"MESSAGE":"Sync with Microsoft OneDrive is complete","__REALTIME_TIMESTAMP":"1786788005000000"}'
+fi
 if [[ ${FAKE_INCOMPLETE_SYNC:-0} == 1 ]]; then
-  echo '{"MESSAGE":"Starting a sync with Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788010000000"}'
+  if [[ -n ${FAKE_JOURNAL_INVOCATION_ID:-} ]]; then
+    echo "{\"MESSAGE\":\"Starting a sync with Microsoft OneDrive\",\"__REALTIME_TIMESTAMP\":\"1786788010000000\",\"_SYSTEMD_INVOCATION_ID\":\"$FAKE_JOURNAL_INVOCATION_ID\"}"
+  else
+    echo '{"MESSAGE":"Starting a sync with Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788010000000"}'
+  fi
 fi
 if [[ ${FAKE_TRANSFER:-0} == 1 ]]; then
   echo '{"MESSAGE":"Downloading changes from Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788011000000"}'
@@ -509,6 +517,11 @@ jq -e '.syncing == true and .statusText == "Uploading report.pdf"' "$test_root/t
 
 FAKE_INCOMPLETE_SYNC=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/syncing.json"
 jq -e '.syncing == true and .statusText == "Syncing…"' "$test_root/syncing.json" >/dev/null
+
+FAKE_INCOMPLETE_SYNC=1 FAKE_JOURNAL_INVOCATION_ID=inv-old FAKE_INVOCATION_ID=inv-new \
+  python3 "$root/onedrive-status.py" --limit 5 >"$test_root/restarted-sync.json"
+jq -e '.syncing == false and .lastSyncTs == 1786788000 and .statusText == "Monitoring"' \
+  "$test_root/restarted-sync.json" >/dev/null
 
 FAKE_INCOMPLETE_SYNC=1 FAKE_RECONCILIATION=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/reconciliation.json"
 jq -e '
@@ -1302,6 +1315,47 @@ if python3 "$root/onedrive-status.py" --list-accounts '--service=-Mguest.service
   echo "--list-accounts accepted an option-shaped service name" >&2
   exit 1
 fi
+
+# --- --limit governs activity file rows without sync events stealing slots ---
+
+limit_confdir="$test_home/.config/onedrive-accounts/limit"
+limit_sync_dir="$test_home/Limit OneDrive"
+mkdir -p "$limit_confdir" "$limit_sync_dir"
+printf 'sync_dir = "%s"\n' "$limit_sync_dir" >"$limit_confdir/config"
+touch "$limit_confdir/refresh_token"
+for i in $(seq -w 1 12); do
+  printf '%s' "$i" >"$limit_sync_dir/file-$i.txt"
+  touch -d "2026-08-14 10:00:$i UTC" "$limit_sync_dir/file-$i.txt"
+done
+
+FAKE_EXTRA_SYNC=1 python3 "$root/onedrive-status.py" --confdir "$limit_confdir" \
+  --service onedrive@limit.service --limit 5 >"$test_root/limit-5.json"
+jq -e '
+  (.files | length) == 5
+  and ([.activity[] | select(.kind == "sync")] | length) == 2
+  and ([.activity[] | select(.kind == "file")] | length) == 5
+  and ([.activity[] | select(.kind != "sync")] | length) == 5
+  and ([.activity[] | select(.kind == "file") | .title] == ["file-12.txt","file-11.txt","file-10.txt","file-09.txt","file-08.txt"])
+  and ([.activity[].ts] == ([.activity[].ts] | sort | reverse))
+' "$test_root/limit-5.json" >/dev/null
+
+FAKE_EXTRA_SYNC=1 python3 "$root/onedrive-status.py" --confdir "$limit_confdir" \
+  --service onedrive@limit.service --limit 10 >"$test_root/limit-10.json"
+jq -e '
+  (.files | length) == 10
+  and ([.activity[] | select(.kind == "sync")] | length) == 2
+  and ([.activity[] | select(.kind == "file")] | length) == 10
+  and ([.activity[] | select(.kind != "sync")] | length) == 10
+  and ([.activity[].ts] == ([.activity[].ts] | sort | reverse))
+' "$test_root/limit-10.json" >/dev/null
+
+FAKE_RECOVERED_NETWORK=1 python3 "$root/onedrive-status.py" --confdir "$limit_confdir" \
+  --service onedrive@limit.service --limit 5 >"$test_root/limit-error.json"
+jq -e '
+  ([.activity[] | select(.kind == "file")] | length) == 5
+  and any(.activity[]; .kind == "error" and .recovered == true)
+  and ([.activity[].ts] == ([.activity[].ts] | sort | reverse))
+' "$test_root/limit-error.json" >/dev/null
 
 # The command vectors themselves are asserted as exact arrays, with injected
 # account identity, in tests/Commands.test.js. Greping the QML for hard-coded

@@ -256,6 +256,7 @@ test("every bar gesture points at the badged account before acting", () => {
     'else root.togglePanel()')
 })
 
+
 test("bar tooltip refreshes on hover and state change with zero idle timers", () => {
   assert.doesNotMatch(barWidget, /\bTimer\s*\{/)
   assert.equal(
@@ -298,4 +299,39 @@ test("missing-client row waits for initialized and header checks paused before s
     'text: oneDrive.activeState === "activating" ? "Starting" ' +
     ': (!oneDrive.active ? "Paused" : (oneDrive.syncing ? "Syncing" : "Monitoring")) ' +
     'color: root.dim font.family: hero.fontFamily font.pixelSize: Style.font.caption }')
+})
+
+test("bar widget has no VSync animations and StatusBadge pulses via gated Timer", () => {
+  const statusBadge = readFileSync(path.join(root, "StatusBadge.qml"), "utf8")
+  assert.doesNotMatch(barWidget, /\b\w*Animation\b/)
+  assert.equal(
+    code(barWidget, "Rectangle {", "StatusBadge {"),
+    'Rectangle { width: Style.space(4) height: width radius: width / 2 ' +
+    'anchors.right: parent.right anchors.bottom: parent.bottom ' +
+    'anchors.bottomMargin: Style.space(3) color: root.iconColor ' +
+    'visible: root.active && root.badgeKind === "" }')
+  assert.doesNotMatch(statusBadge, /\b\w*Animation\b/)
+  assert.equal(
+    code(statusBadge, "readonly property bool pulseActive:", "Rectangle {"),
+    'readonly property bool pulseActive: root.pulsing && root.visible && !Style.reduceMotion ' +
+    'property bool _pulseDim: false width: badgeSize height: badgeSize ' +
+    'opacity: pulseActive && _pulseDim ? 0.4 : 1.0 ' +
+    'onPulseActiveChanged: if (!pulseActive) _pulseDim = false')
+  assert.equal(
+    code(statusBadge, "Timer {", "\n}"),
+    'Timer { interval: root.pulseInterval repeat: true running: root.pulseActive ' +
+    'onTriggered: root._pulseDim = !root._pulseDim }')
+})
+
+test("panel spinners share GlyphSpinner gated on opened, visibility and reduceMotion", () => {
+  assert.equal(occurrences(panel, "RotationAnimation"), 1)
+  assert.equal(occurrences(panel, "GlyphSpinner {"), 3)
+  assert.equal(
+    code(panel, "component GlyphSpinner: RotationAnimation {", "component ActionRow:"),
+    'component GlyphSpinner: RotationAnimation { ' +
+    'property Item glyph: null property bool active: false ' +
+    'target: glyph property: "rotation" ' +
+    'running: active && root.opened && glyph !== null && glyph.visible && !Style.reduceMotion ' +
+    'from: 0 to: 360 duration: 900 loops: Animation.Infinite ' +
+    'onRunningChanged: if (!running && glyph) glyph.rotation = 0 }')
 })

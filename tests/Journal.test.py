@@ -8,6 +8,7 @@ existing ones.
 """
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -27,10 +28,18 @@ SERVICE = {
 }
 
 
-def journal_from_fixture(name, now=None):
-  text = (root / "tests" / "fixtures" / name).read_text()
+def journal_from_text(text, now=None, invocation_id=""):
   module.command_output = lambda command, timeout=4: (0, text)
-  return module.journal_state("onedrive.service", now=now)
+  return module.journal_state("onedrive.service", now=now, invocation_id=invocation_id)
+
+
+def journal_from_fixture(name, now=None, invocation_id=""):
+  text = (root / "tests" / "fixtures" / name).read_text()
+  return journal_from_text(text, now=now, invocation_id=invocation_id)
+
+
+def journal_from_rows(rows, now=None, invocation_id=""):
+  return journal_from_text("\n".join(json.dumps(row) for row in rows), now=now, invocation_id=invocation_id)
 
 
 def test_transfer_parsing():
@@ -169,6 +178,81 @@ def test_interruption_stage_outranks_frozen_transfer():
     "a live interruption must not hide behind a stale progress percentage"
 
 
+def test_live_retry_and_same_second_integrity_order():
+  lines = (root / "tests" / "fixtures" / "journal-v2.5.11-integrity-recovery.jsonl").read_text().splitlines()
+
+  retrying = journal_from_text("\n".join(lines[:8]), now=1787160100)
+  assert retrying["syncing"] is True
+  assert retrying["syncStage"] == "Connection interrupted · retrying…"
+  assert "CurlException" in retrying["lastError"]
+  assert module.status_text(True, True, SERVICE, retrying) == "Connection interrupted · retrying…", \
+    "active retry must not be masked by the preceding error"
+  failed_service = {**SERVICE, "serviceFailed": True}
+  assert module.status_text(True, True, failed_service, retrying) == "Attention needed"
+
+  recovered = journal_from_text("\n".join(lines[:10]), now=1787160106)
+  assert recovered["syncing"] is False
+  assert recovered["lastError"] == "", "a completed live upload must clear the earlier retry error"
+  recovered_errors = [event for event in recovered["events"] if event["kind"] == "error"]
+  assert len(recovered_errors) == 1 and recovered_errors[0]["recovered"] is True
+  assert module.status_text(True, True, SERVICE, recovered) == "Monitoring"
+
+  integrity = journal_from_text("\n".join(lines[:11]), now=1787160106)
+  assert integrity["syncing"] is False
+  assert "integrity failure" in integrity["lastError"].lower(), \
+    "same-second integrity failure after '... done' must stay unrecovered"
+  integrity_errors = [event for event in integrity["events"] if event["kind"] == "error"]
+  assert integrity_errors[0]["recovered"] is False
+  assert integrity_errors[1]["recovered"] is True
+  assert module.status_text(True, True, SERVICE, integrity) == "Attention needed"
+
+
+def test_pass_syncing_scoped_to_invocation_id():
+  rows = [
+    {"MESSAGE": "Sync with Microsoft OneDrive is complete", "__REALTIME_TIMESTAMP": str(BASE * 1_000_000), "_SYSTEMD_INVOCATION_ID": "inv-1"},
+    {"MESSAGE": "Starting a sync with Microsoft OneDrive", "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000), "_SYSTEMD_INVOCATION_ID": "inv-1"},
+    {"MESSAGE": "Downloading file: ./big.bin ... 30%", "__REALTIME_TIMESTAMP": str((BASE + 15) * 1_000_000), "_SYSTEMD_INVOCATION_ID": "inv-1"},
+  ]
+  restarted = journal_from_rows(rows, now=BASE + 20, invocation_id="inv-2")
+  assert restarted["syncing"] is False
+  assert restarted["transferFile"] == ""
+  assert restarted["lastSyncTs"] == BASE, "prior invocation completions must keep lastSyncTs"
+  assert module.status_text(True, True, SERVICE, restarted) == "Monitoring"
+
+  current = journal_from_rows(rows, now=BASE + 20, invocation_id="inv-1")
+  assert current["syncing"] is True
+  assert current["transferFile"] == "big.bin"
+
+  # Fixtures without _SYSTEMD_INVOCATION_ID still parse when invocation_id is set.
+  no_inv = journal_from_fixture("journal-v2.5.11-reconciliation.jsonl", invocation_id="inv-2")
+  assert no_inv["syncing"] is True
+
+
+def test_pass_syncing_ends_on_explicit_abort_or_sigterm():
+  cases = [
+    ("Sync aborted due to unrecoverable error", True),
+    ("Application was interrupted (SIGTERM)", False),
+    ("FATAL: Database corruption detected", True),
+  ]
+  for message, is_error in cases:
+    rows = [
+      {"MESSAGE": "Starting a sync with Microsoft OneDrive", "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
+      {"MESSAGE": message, "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
+    ]
+    journal = journal_from_rows(rows, now=BASE + 20)
+    assert journal["syncing"] is False, f"{message!r} must end pass_syncing"
+    assert bool(journal["lastError"]) is is_error
+    expected_status = "Attention needed" if is_error else "Monitoring"
+    assert module.status_text(True, True, SERVICE, journal) == expected_status
+
+  restarted_pass = journal_from_rows([
+    {"MESSAGE": "Starting a sync with Microsoft OneDrive", "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
+    {"MESSAGE": "Application was interrupted (SIGTERM)", "__REALTIME_TIMESTAMP": str((BASE + 12) * 1_000_000)},
+    {"MESSAGE": "Starting a sync with Microsoft OneDrive", "__REALTIME_TIMESTAMP": str((BASE + 15) * 1_000_000)},
+  ], now=BASE + 20)
+  assert restarted_pass["syncing"] is True
+
+
 def main():
   tests = [
     test_transfer_parsing,
@@ -182,6 +266,9 @@ def main():
     test_stale_live_upload_is_not_syncing,
     test_integrity_failure_recovered_and_dbus_noise_hidden,
     test_interruption_stage_outranks_frozen_transfer,
+    test_live_retry_and_same_second_integrity_order,
+    test_pass_syncing_scoped_to_invocation_id,
+    test_pass_syncing_ends_on_explicit_abort_or_sigterm,
   ]
   for test in tests:
     test()

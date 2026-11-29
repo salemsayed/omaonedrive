@@ -154,8 +154,11 @@ test("relative times step through every unit, including the ones nobody reaches"
   assert.equal(ago(60 * 60 * 3), "3h ago")
   assert.equal(ago(60 * 60 * 24 * 5), "5d ago")
   assert.equal(ago(60 * 60 * 24 * 60), "2mo ago")
-  // The boundary the inversion crossed: 11 months is months, 12 is years.
+  // The boundary the inversion crossed: 360-364 days stay 11mo ago, 365+ is years.
   assert.equal(ago(60 * 60 * 24 * 30 * 11), "11mo ago")
+  assert.equal(ago(60 * 60 * 24 * 360), "11mo ago")
+  assert.equal(ago(60 * 60 * 24 * 364), "11mo ago")
+  assert.equal(ago(60 * 60 * 24 * 365), "1y ago")
   assert.equal(ago(60 * 60 * 24 * 400), "1y ago")
   assert.equal(ago(60 * 60 * 24 * 800), "2y ago")
 })

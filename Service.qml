@@ -402,6 +402,7 @@ Item {
   // Panel.qml and BarWidget.qml still say `oneDrive.running`. Every forward is
   // null-safe: between startup and the first descriptor there is no account.
 
+  readonly property bool initialized: selectedAccount ? selectedAccount.initialized : false
   readonly property bool installed: selectedAccount ? selectedAccount.installed : false
   readonly property bool serviceAvailable: selectedAccount ? selectedAccount.serviceAvailable : false
   readonly property bool running: selectedAccount ? selectedAccount.running : false

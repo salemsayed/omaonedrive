@@ -255,3 +255,47 @@ test("every bar gesture points at the badged account before acting", () => {
     'else if (buttonCode === Qt.MiddleButton && root.service) root.service.openFolder() ' +
     'else root.togglePanel()')
 })
+
+test("bar tooltip refreshes on hover and state change with zero idle timers", () => {
+  assert.doesNotMatch(barWidget, /\bTimer\s*\{/)
+  assert.equal(
+    code(barWidget, "property real tooltipNowMs:", "readonly property bool opened:"),
+    'property real tooltipNowMs: Date.now() ' +
+    'readonly property string tooltipText: { void(aggregate) ' +
+    'return service ? Model.aggregateTooltip(service.accounts, tooltipNowMs) ' +
+    ': "Checking OneDrive…" }')
+  assert.match(barWidget, /^\s*onAggregateChanged: tooltipNowMs = Date\.now\(\)$/m)
+  assert.match(barWidget,
+    /^\s*onTooltipHoveredChanged: if \(tooltipHovered\) root\.tooltipNowMs = Date\.now\(\)$/m)
+})
+
+test("panel relative times bind to nowMs with an opened-only 60s timer", () => {
+  assert.equal(
+    code(panel, "Timer {", "BarIconButton {"),
+    'Timer { id: clockTimer interval: 60000 repeat: true running: root.opened ' +
+    'onTriggered: root.nowMs = Date.now() }')
+  assert.equal(
+    code(panel, "onOpenedChanged: {", "onPanelStyleChanged:"),
+    'onOpenedChanged: { cursorActive = false cursorItem = null ' +
+    'if (opened) { nowMs = Date.now() if (panelScroll) panelScroll.contentY = 0 } }')
+  assert.equal(occurrences(panel, "Date.now()"), 3)
+  const calls = panel.match(/Model\.(?:relativeTime|checkedText|syncMeta|activityMeta)\([^)]*\)/g) || []
+  assert.equal(calls.length, 9)
+  for (const call of calls) {
+    assert.ok(call.includes(", root.nowMs)"), "missing root.nowMs in: " + call)
+  }
+  assert.match(panel, /oneDrive\.resumeAt > root\.nowMs \/ 1000/)
+})
+
+test("missing-client row waits for initialized and header checks paused before syncing", () => {
+  assert.equal(
+    code(panel, 'ActionRow {\n            visible: oneDrive.initialized', 'ActionRow {\n            id: loginAction'),
+    'ActionRow { visible: oneDrive.initialized && !oneDrive.installed width: parent.width ' +
+    'title: "OneDrive CLI is not installed" subtitle: "Install the abraunegg OneDrive client first" ' +
+    'icon: "󰅟" actionIcon: "" actionEnabled: false }')
+  assert.equal(
+    code(panel, 'text: oneDrive.activeState === "activating"', 'ToggleSwitch {'),
+    'text: oneDrive.activeState === "activating" ? "Starting" ' +
+    ': (!oneDrive.active ? "Paused" : (oneDrive.syncing ? "Syncing" : "Monitoring")) ' +
+    'color: root.dim font.family: hero.fontFamily font.pixelSize: Style.font.caption }')
+})

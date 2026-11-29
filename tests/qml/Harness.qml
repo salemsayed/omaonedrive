@@ -2599,7 +2599,29 @@ Item {
         decoy.destroy()
       }
 
-      else if (s >= 228) {
+      else if (s === 228) {
+        console.log("Service.initialized forwards the selected account's initialized flag")
+        svc.applyDiscovery([
+          { service: "onedrive@a.service", instance: "a", confdir: "/c/a", description: "A" },
+          { service: "onedrive@b.service", instance: "b", confdir: "/c/b", description: "B" }
+        ])
+        svc.accounts[0].forgetSample()
+        svc.accounts[1].forgetSample()
+        svc.selectAccount("onedrive@a.service", false)
+        harness.check(svc.initialized === false,
+          "Service.initialized is false before the selected account reports")
+        harness.drain(harness.statusPayload({ syncDir: "/d/a" }))
+        harness.check(svc.initialized === true,
+          "Service.initialized becomes true once the selected account reports")
+        svc.selectAccount("onedrive@b.service", false)
+        harness.check(svc.initialized === false,
+          "Service.initialized follows selection to an uninitialized account")
+        harness.drain(harness.statusPayload({ syncDir: "/d/b" }))
+        harness.check(svc.initialized === true,
+          "Service.initialized flips true once the newly selected account reports")
+      }
+
+      else if (s >= 229) {
         // The count is printed so tests/run can tell "every check passed" from
         // "no check ran": a qml that exits 0 without executing the harness, or a
         // step loop that stops early, both used to read as success.

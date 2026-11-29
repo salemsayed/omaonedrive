@@ -14,12 +14,19 @@ for name in ('open', 'close', 'setCenterHoverRevealSuppressed'):
     match = re.search(r'^  function ' + name + r'\([^\n]*\) \{.*?^  \}', panel, re.M | re.S)
     assert match, f'Panel function {name} missing'
     functions.append(match.group())
+opened_handler = re.search(r'^  onOpenedChanged: \{.*?^  \}', panel, re.M | re.S)
+assert opened_handler, 'Panel onOpenedChanged handler missing'
+functions.append(opened_handler.group())
 source = '''import QtQuick
 Item {
   id: root
   property var bar: modern
   property bool hidden: true
   readonly property bool opened: !hidden
+  property bool cursorActive: false
+  property var cursorItem: null
+  property var panelScroll: null
+  property real nowMs: 1
   property int failures: 0
   property int checks: 0
   property QtObject controller: QtObject {
@@ -57,7 +64,9 @@ Item {
     console.log((ok ? "PASS " : "FAIL ") + description)
   }
   Component.onCompleted: {
+    root.nowMs = 1
     root.open()
+    check(root.nowMs > 1, "opening the panel refreshes nowMs")
     check(oneDrive.refreshed === "badged", "bar click selects before refresh")
     check(oneDrive.retries === 1, "bar click permits the stale quota retry")
     root.setCenterHoverRevealSuppressed(true)
@@ -101,5 +110,5 @@ with tempfile.TemporaryDirectory(prefix='omaonedrive-panel-') as directory:
     result = subprocess.run([sys.argv[1], str(path)], env=env, capture_output=True, text=True, timeout=30)
     output = result.stdout + result.stderr
     print(output, end='')
-    if result.returncode or 'Panel lifecycle: 11 checks, 0 failures' not in output:
+    if result.returncode or 'Panel lifecycle: 12 checks, 0 failures' not in output:
         raise SystemExit(1)

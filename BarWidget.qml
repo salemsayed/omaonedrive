@@ -46,9 +46,11 @@ BarWidget {
     ? (bar ? bar.urgent : Color.urgent)
     : (badgeKind === "syncing" ? Color.accent : iconColor)
   readonly property color badgeBackground: bar ? bar.background : Color.background
-  readonly property string tooltipText: service
-    ? Model.aggregateTooltip(service.accounts, Date.now())
-    : "Checking OneDrive…"
+  property real tooltipNowMs: Date.now()
+  readonly property string tooltipText: {
+    void(aggregate)
+    return service ? Model.aggregateTooltip(service.accounts, tooltipNowMs) : "Checking OneDrive…"
+  }
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
   readonly property real openPanelIndicatorWidth: Style.space(15)
@@ -88,6 +90,7 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  onAggregateChanged: tooltipNowMs = Date.now()
   onBarChanged: injectPanel()
   onSettingsChanged: {
     pushSettings()
@@ -120,6 +123,7 @@ BarWidget {
     bar: root.bar
     tooltipText: root.tooltipText
     dimmed: !root.installed
+    onTooltipHoveredChanged: if (tooltipHovered) root.tooltipNowMs = Date.now()
     iconComponent: Component {
       Item {
         OneDriveIcon {

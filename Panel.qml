@@ -33,6 +33,7 @@ Panel {
   readonly property bool storageSevere: Model.usageSevere(
     oneDrive.usedBytes, oneDrive.quotaBytes, oneDrive.quotaKnown)
   readonly property bool headerHasCursor: cursorActive && cursorItem === headerItem
+  property real nowMs: Date.now()
 
   function navigationItems() {
     var items = []
@@ -162,7 +163,10 @@ Panel {
   onOpenedChanged: {
     cursorActive = false
     cursorItem = null
-    if (opened && panelScroll) panelScroll.contentY = 0
+    if (opened) {
+      nowMs = Date.now()
+      if (panelScroll) panelScroll.contentY = 0
+    }
   }
   onPanelStyleChanged: ensureCursor()
 
@@ -186,6 +190,14 @@ Panel {
     function onActiveChanged() { root.ensureCursor() }
     function onSelectedServiceChanged() { root.ensureCursor() }
     function onAccountCountChanged() { root.ensureCursor() }
+  }
+
+  Timer {
+    id: clockTimer
+    interval: 60000
+    repeat: true
+    running: root.opened
+    onTriggered: root.nowMs = Date.now()
   }
 
   BarIconButton {
@@ -314,7 +326,7 @@ Panel {
                     textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: oneDrive.activeState === "activating" ? "Starting"
-                      : (oneDrive.syncing ? "Syncing" : (oneDrive.active ? "Monitoring" : "Paused"))
+                      : (!oneDrive.active ? "Paused" : (oneDrive.syncing ? "Syncing" : "Monitoring"))
                     color: root.dim
                     font.family: hero.fontFamily
                     font.pixelSize: Style.font.caption
@@ -354,7 +366,7 @@ Panel {
           }
 
           ActionRow {
-            visible: !oneDrive.installed
+            visible: oneDrive.initialized && !oneDrive.installed
             width: parent.width
             title: "OneDrive CLI is not installed"
             subtitle: "Install the abraunegg OneDrive client first"
@@ -415,7 +427,7 @@ Panel {
           ActionRow {
             id: timedResumeAction
             visible: oneDrive.authenticated && !oneDrive.active
-              && oneDrive.resumeAt > Date.now() / 1000
+              && oneDrive.resumeAt > root.nowMs / 1000
             width: parent.width
             title: "Resume syncing now"
             subtitle: oneDrive.statusText
@@ -517,7 +529,7 @@ Panel {
 
                   textFormat: Text.PlainText
                   id: storageChecked
-                  text: Model.checkedText(oneDrive.quotaCheckedTs)
+                  text: Model.checkedText(oneDrive.quotaCheckedTs, root.nowMs)
                   color: root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
@@ -535,7 +547,7 @@ Panel {
                 width: parent.width
                 text: oneDrive.quotaChecking
                   ? "Refreshing storage… may take up to " + String(oneDrive.cloudTimeoutSec) + "s"
-                  : oneDrive.quotaError + " · " + Model.checkedText(oneDrive.quotaCheckedTs) + " · Retry"
+                  : oneDrive.quotaError + " · " + Model.checkedText(oneDrive.quotaCheckedTs, root.nowMs) + " · Retry"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -589,7 +601,7 @@ Panel {
 
                 textFormat: Text.PlainText
                 id: activityMeta
-                text: Model.syncMeta(oneDrive.lastSyncTs) || Model.activityMeta(root.activityRows)
+                text: Model.syncMeta(oneDrive.lastSyncTs, root.nowMs) || Model.activityMeta(root.activityRows, root.nowMs)
                 color: Qt.darker(root.foreground, 1.4)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -687,10 +699,10 @@ Panel {
             subtitle: oneDrive.fullStatusChecking
               ? "Scanning your drive · may take up to " + String(oneDrive.cloudTimeoutSec) + "s"
               : (oneDrive.syncStatusError !== ""
-                ? oneDrive.syncStatusError + " · " + Model.checkedText(oneDrive.syncStatusCheckedTs) + " · Retry"
+                ? oneDrive.syncStatusError + " · " + Model.checkedText(oneDrive.syncStatusCheckedTs, root.nowMs) + " · Retry"
                 : (oneDrive.remoteStatus === "Not checked"
                   ? "Compares every file with the cloud · may take a while"
-                  : oneDrive.remoteStatus + " · " + Model.checkedText(oneDrive.syncStatusCheckedTs)))
+                  : oneDrive.remoteStatus + " · " + Model.checkedText(oneDrive.syncStatusCheckedTs, root.nowMs)))
             icon: "󰍉"
             actionIcon: oneDrive.fullStatusChecking ? "" : "󰑐"
             spinning: oneDrive.fullStatusChecking
@@ -746,7 +758,7 @@ Panel {
               title: oneDrive.quotaChecking ? "Refreshing storage…" : "Refresh storage"
               icon: "󰑓"
               meta: oneDrive.quotaChecking ? "up to " + String(oneDrive.cloudTimeoutSec) + "s"
-                : Model.relativeTime(oneDrive.quotaCheckedTs)
+                : Model.relativeTime(oneDrive.quotaCheckedTs, root.nowMs)
               spinning: oneDrive.quotaChecking
               actionEnabled: !oneDrive.busy
               onActivated: oneDrive.checkQuota()
@@ -760,7 +772,7 @@ Panel {
               meta: oneDrive.fullStatusChecking ? "up to " + String(oneDrive.cloudTimeoutSec) + "s"
                 : (oneDrive.syncStatusError !== "" ? "retry"
                   : (oneDrive.remoteStatus === "Not checked" ? "may be slow"
-                    : Model.relativeTime(oneDrive.syncStatusCheckedTs)))
+                    : Model.relativeTime(oneDrive.syncStatusCheckedTs, root.nowMs)))
               spinning: oneDrive.fullStatusChecking
               actionEnabled: !oneDrive.busy
               onActivated: oneDrive.checkFullStatus()
@@ -982,7 +994,7 @@ Panel {
       Text {
 
         textFormat: Text.PlainText
-        text: Model.relativeTime(activityRow.rowData && activityRow.rowData.ts || 0)
+        text: Model.relativeTime(activityRow.rowData && activityRow.rowData.ts || 0, root.nowMs)
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption

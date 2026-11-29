@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.9.0 - 2026-11-29
+
+- Stop the bar redrawing every monitor at full refresh rate while an account
+  syncs. The syncing badge faded with a continuous animation, which kept the
+  GPU busy for the whole sync; it now blinks with a slow timer, stops when the
+  badge is hidden or reduced motion is on, and returns to full brightness when
+  syncing ends. The panel's spinners run only while the panel is open.
+- Clear a stuck "syncing" state after the service restarts or a sync is
+  aborted, recover errors that a later upload retry fixed, and keep
+  "Connection interrupted · retrying…" visible while the client retries.
+- Honour the "Recent files" setting. The panel listed at most five entries,
+  and finished-sync events could take some of those places.
+- Treat empty or invalid status output as a failed check instead of "not
+  installed", show the real error when a cloud check or service command fails,
+  and stop a failed timed pause from resuming an account that was already
+  paused.
+- Keep "5m ago" and other relative times current while the panel is open and
+  when the bar tooltip is shown, wait for the first check before saying the
+  OneDrive client is missing, and show "Paused" next to a switched-off toggle.
+
 ## 1.8.0 - 2026-11-26
 
 - Run polling, notifications and the IPC target once on a machine with several

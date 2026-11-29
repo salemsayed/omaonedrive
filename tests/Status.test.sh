@@ -1363,7 +1363,7 @@ jq -e '
 # string to grep for, and re-pinning one account's spelling here would only
 # assert that the multi-account work had not happened.
 grep -Fq 'retryStaleQuotaOnOpen' "$root/Panel.qml"
-grep -Fq '(oneDrive.syncing ? "Syncing" : (oneDrive.active ? "Monitoring" : "Paused"))' "$root/Panel.qml"
+grep -Fq '(!oneDrive.active ? "Paused" : (oneDrive.syncing ? "Syncing" : "Monitoring"))' "$root/Panel.qml"
 
 # Resync may only ever run interactively through omarchy-launch-terminal (the
 # CLI prompts for confirmation there); every direct or scripted mutation stays

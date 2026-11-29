@@ -295,6 +295,7 @@ UnitFileState=$enabled
 Result=${FAKE_RESULT:-success}
 ExecMainCode=exited
 ExecMainStatus=${FAKE_EXIT_STATUS:-0}
+InvocationID=${FAKE_INVOCATION_ID:-}
 OUT
     ;;
   *) exit 1 ;;
@@ -315,7 +316,11 @@ cat <<'OUT'
 {"MESSAGE":"Sync with Microsoft OneDrive is complete","__REALTIME_TIMESTAMP":"1786788000000000"}
 OUT
 if [[ ${FAKE_INCOMPLETE_SYNC:-0} == 1 ]]; then
-  echo '{"MESSAGE":"Starting a sync with Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788010000000"}'
+  if [[ -n ${FAKE_JOURNAL_INVOCATION_ID:-} ]]; then
+    echo "{\"MESSAGE\":\"Starting a sync with Microsoft OneDrive\",\"__REALTIME_TIMESTAMP\":\"1786788010000000\",\"_SYSTEMD_INVOCATION_ID\":\"$FAKE_JOURNAL_INVOCATION_ID\"}"
+  else
+    echo '{"MESSAGE":"Starting a sync with Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788010000000"}'
+  fi
 fi
 if [[ ${FAKE_TRANSFER:-0} == 1 ]]; then
   echo '{"MESSAGE":"Downloading changes from Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788011000000"}'
@@ -509,6 +514,11 @@ jq -e '.syncing == true and .statusText == "Uploading report.pdf"' "$test_root/t
 
 FAKE_INCOMPLETE_SYNC=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/syncing.json"
 jq -e '.syncing == true and .statusText == "Syncing…"' "$test_root/syncing.json" >/dev/null
+
+FAKE_INCOMPLETE_SYNC=1 FAKE_JOURNAL_INVOCATION_ID=inv-old FAKE_INVOCATION_ID=inv-new \
+  python3 "$root/onedrive-status.py" --limit 5 >"$test_root/restarted-sync.json"
+jq -e '.syncing == false and .lastSyncTs == 1786788000 and .statusText == "Monitoring"' \
+  "$test_root/restarted-sync.json" >/dev/null
 
 FAKE_INCOMPLETE_SYNC=1 FAKE_RECONCILIATION=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/reconciliation.json"
 jq -e '

@@ -19,8 +19,8 @@ DEFAULT_SERVICE = "onedrive.service"
 DEFAULT_RESUME_UNIT = "omaonedrive-resume"
 SCAN_CACHE_SECONDS = 120
 MAX_SERVICE_EVENTS = 2
-MAX_FILE_EVENTS = 5
-ACTIVITY_LIMIT = 5
+MIN_FILE_LIMIT = 5
+MAX_FILE_LIMIT = 50
 QUOTA_TIMEOUT_SECONDS = 30
 SYNC_STATUS_TIMEOUT_SECONDS = 30
 
@@ -1164,15 +1164,16 @@ def build_status(args):
       cache["remoteStatus"] = "Not checked"
     migrate_cloud_cache(cache)
     now = int(time.time())
+    file_limit = max(1, min(MAX_FILE_LIMIT, int(args.limit)))
     cached_sync_dir = str(cache.get("scanSyncDir", ""))
     cached_limit = int(cache.get("scanLimit", 0) or 0)
     scan_at = int(cache.get("scanAt", 0) or 0)
     sync_dir_text = str(sync_dir) if sync_dir else ""
-    if cached_sync_dir != sync_dir_text or cached_limit != args.limit or now - scan_at >= SCAN_CACHE_SECONDS:
-      cache["files"] = scan_recent(sync_dir, args.limit) if sync_dir else []
+    if cached_sync_dir != sync_dir_text or cached_limit != file_limit or now - scan_at >= SCAN_CACHE_SECONDS:
+      cache["files"] = scan_recent(sync_dir, file_limit) if sync_dir else []
       cache["scanAt"] = now
       cache["scanSyncDir"] = sync_dir_text
-      cache["scanLimit"] = args.limit
+      cache["scanLimit"] = file_limit
 
     check_quota = args.remote or args.quota
     check_sync_status = args.remote or args.sync_status
@@ -1217,7 +1218,7 @@ def build_status(args):
     if type(modified_ts) is not int or modified_ts <= 0:
       continue
     recent_files.append((modified_ts, row))
-  recent_files = sorted(recent_files, key=lambda entry: entry[0], reverse=True)[:MAX_FILE_EVENTS]
+  recent_files = sorted(recent_files, key=lambda entry: entry[0], reverse=True)[:file_limit]
   for modified_ts, row in recent_files:
     folder = str(row.get("folder", "/") or "/")
     activity.append({
@@ -1227,7 +1228,10 @@ def build_status(args):
       "detail": "changed in OneDrive" if folder == "/" else "changed in " + folder,
       "path": str(row.get("path", "") or ""),
     })
-  activity = sorted(activity, key=lambda row: row["ts"], reverse=True)[:ACTIVITY_LIMIT]
+  # Service events (already capped at MAX_SERVICE_EVENTS) are merged without
+  # slicing across kinds so "sync" entries filtered out by the UI cannot steal
+  # file slots from recentFileLimit.
+  activity = sorted(activity, key=lambda row: row["ts"], reverse=True)
   result = {
     "ok": True,
     "installed": onedrive_path is not None,
@@ -1292,7 +1296,7 @@ def main():
     help="print the accounts configured on this machine as JSON and exit",
   )
   args = parser.parse_args()
-  args.limit = max(5, min(50, args.limit))
+  args.limit = max(MIN_FILE_LIMIT, min(MAX_FILE_LIMIT, args.limit))
   if not SERVICE_NAME_PATTERN.fullmatch(args.service) \
       or not valid_unit_name(args.service[: -len(".service")], ".service"):
     parser.error("invalid service name")

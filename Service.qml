@@ -146,7 +146,9 @@ Item {
     if (descriptors.count === 0) descriptors.append(defaultDescriptor())
     // Reconciliation may have removed the account holding the cloud slot, or the
     // one a queued entry belongs to. Re-check once the model has settled.
-    Qt.callLater(function() { root.cloudFinished() })
+    Qt.callLater(function() {
+      if (root) root.cloudFinished()
+    })
     // A removed selected account falls back to the first discovered one.
     if (accountForService(selectedService) === null) {
       selectedService = descriptors.count > 0 ? descriptors.get(0).service : ""
@@ -623,7 +625,7 @@ Item {
     // list might be wrong.
     onRunningChanged: {
       if (!running) Qt.callLater(function() {
-        if (root._discoverySettled) return
+        if (!root || root._discoverySettled) return
         root._discoverySettled = true
         root.discoveryError = "Could not run the OneDrive status helper"
       })

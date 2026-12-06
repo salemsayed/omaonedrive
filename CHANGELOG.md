@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 - 2026-12-06
+
+- Discard deferred discovery and cloud reconciliation callbacks when a shell reload has already removed the service.
+
 ## 1.9.0 - 2026-11-29
 
 - Stop the bar redrawing every monitor at full refresh rate while an account

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -20,8 +21,8 @@ Panel {
   property var service: null
   readonly property var oneDrive: service
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Util.alpha(foreground, 0.62)
   readonly property color faint: Util.alpha(foreground, 0.42)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -491,7 +492,7 @@ Panel {
                 width: parent.width
                 height: Style.space(6)
                 radius: Style.cornerRadius
-                color: Style.selectedFillFor(root.foreground, Color.accent)
+                color: Style.selectedFillFor(root.foreground, Commons.Color.accent)
                 opacity: oneDrive.quotaKnown ? 1.0 : 0.5
 
                 Rectangle {
@@ -925,7 +926,7 @@ Panel {
       anchors.bottomMargin: Style.space(5)
       width: Style.space(2)
       radius: width / 2
-      color: activityRow.fileRow ? root.dim : Color.accent
+      color: activityRow.fileRow ? root.dim : Commons.Color.accent
     }
 
     MouseArea {
@@ -1042,8 +1043,8 @@ Panel {
         visible: accountTab.stateKind !== ""
         text: Model.badgeGlyph(accountTab.stateKind)
         color: accountTab.stateKind === "attention" || accountTab.stateKind === "login"
-          ? Color.urgent
-          : (accountTab.stateKind === "syncing" ? Color.accent : root.dim)
+          ? Commons.Color.urgent
+          : (accountTab.stateKind === "syncing" ? Commons.Color.accent : root.dim)
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
       }
@@ -1150,7 +1151,7 @@ Panel {
 
     foreground: root.foreground
     current: selected
-    currentFill: Style.selectedFillFor(root.foreground, Color.accent)
+    currentFill: Style.selectedFillFor(root.foreground, Commons.Color.accent)
     hasCursor: (compactMouse.containsMouse || root.cursorItem === compactRow) && actionEnabled
     implicitHeight: Style.space(34)
     height: implicitHeight

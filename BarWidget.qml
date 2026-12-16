@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 import "ServiceLink.js" as ServiceLink
@@ -36,16 +37,16 @@ BarWidget {
   readonly property bool syncing: barState.syncing
   readonly property bool installed: barState.installed
   readonly property color iconColor: active
-    ? (bar ? bar.barForeground : Color.foreground)
-    : Qt.darker(bar ? bar.barForeground : Color.foreground, 1.55)
+    ? (bar ? bar.barForeground : Commons.Color.foreground)
+    : Qt.darker(bar ? bar.barForeground : Commons.Color.foreground, 1.55)
   // The worst account's kind, pause included: every account has to be working
   // before the bar looks normal. See the note in Model.aggregateAccounts.
   readonly property string badgeKind: Model.badgeKind(aggregate.kind)
   readonly property string badgeGlyph: Model.badgeGlyph(badgeKind)
   readonly property color badgeColor: badgeKind === "login" || badgeKind === "attention"
-    ? (bar ? bar.urgent : Color.urgent)
-    : (badgeKind === "syncing" ? Color.accent : iconColor)
-  readonly property color badgeBackground: bar ? bar.background : Color.background
+    ? (bar ? bar.urgent : Commons.Color.urgent)
+    : (badgeKind === "syncing" ? Commons.Color.accent : iconColor)
+  readonly property color badgeBackground: bar ? bar.background : Commons.Color.background
   property real tooltipNowMs: Date.now()
   readonly property string tooltipText: {
     void(aggregate)

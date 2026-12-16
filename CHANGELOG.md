@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.2 - 2026-12-16
+
+- Use Omarchy’s palette explicitly so colors resolve correctly on Qt 6.12.
+
 ## 1.9.1 - 2026-12-06
 
 - Discard deferred discovery and cloud reconciliation callbacks when a shell reload has already removed the service.

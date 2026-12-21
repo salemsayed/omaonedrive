@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.3 - 2026-12-21
+
+- Stop showing completed uploads and downloads while the sync pass continues.
+  Thanks to @GeoJang5 for reporting [#28](https://github.com/salemsayed/omaonedrive/issues/28).
+
 ## 1.9.2 - 2026-12-16
 
 - Use Omarchy’s palette explicitly so colors resolve correctly on Qt 6.12.

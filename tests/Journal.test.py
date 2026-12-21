@@ -91,6 +91,27 @@ def test_live_reconciliation_status():
   assert module.status_text(True, True, SERVICE, journal) == "Processing 71,903 cloud items…"
 
 
+def test_completed_transfers_during_sync():
+  lines = (root / "tests" / "fixtures" / "journal-v2.5.11-healthy.jsonl").read_text().splitlines()
+  upload = journal_from_text("\n".join(lines[:-1]), now=BASE + 23)
+  assert upload["syncing"] is True
+  assert upload["transferFile"] == ""
+  assert module.status_text(True, True, SERVICE, upload) == "Checking cloud changes…"
+
+  rows = [json.loads(line) for line in lines]
+  rows.append({**rows[-1], "MESSAGE": "Downloading file: ./Media/holiday video.mp4 ... 100% | DONE"})
+  download = journal_from_rows(rows, now=BASE + 25)
+  assert download["syncing"] is True
+  assert download["transferFile"] == ""
+  assert download["transferDirection"] == ""
+  assert download["transferPercent"] == -1
+  assert download["lastSyncTs"] == BASE + 10
+
+  rows.append({**rows[-1], "MESSAGE": "Uploading modified file ./Notes/next.md ... 25%"})
+  active = journal_from_rows(rows, now=BASE + 25)
+  assert module.status_text(True, True, SERVICE, active) == "Uploading next.md · 25%"
+
+
 def test_healthy_journal_with_benign_errors():
   journal = journal_from_fixture("journal-v2.5.11-healthy.jsonl")
   assert journal["syncing"] is True
@@ -142,6 +163,7 @@ def test_live_inotify_upload_shows_transfer():
 def test_live_inotify_upload_completion_settles():
   journal = journal_from_fixture("journal-v2.5.11-inotify-upload-done.jsonl", now=1787159330)
   assert journal["syncing"] is False
+  assert journal["transferFile"] == ""
   assert journal["lastSyncTs"] == 1787159319, "a finished live upload must refresh the synced-ago meta"
   assert module.status_text(True, True, SERVICE, journal) == "Monitoring"
 
@@ -237,10 +259,12 @@ def test_pass_syncing_ends_on_explicit_abort_or_sigterm():
   for message, is_error in cases:
     rows = [
       {"MESSAGE": "Starting a sync with Microsoft OneDrive", "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
+      {"MESSAGE": "Downloading file ./notes.txt ... 40%", "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
       {"MESSAGE": message, "__REALTIME_TIMESTAMP": str((BASE + 10) * 1_000_000)},
     ]
     journal = journal_from_rows(rows, now=BASE + 20)
     assert journal["syncing"] is False, f"{message!r} must end pass_syncing"
+    assert journal["transferFile"] == ""
     assert bool(journal["lastError"]) is is_error
     expected_status = "Attention needed" if is_error else "Monitoring"
     assert module.status_text(True, True, SERVICE, journal) == expected_status
@@ -258,6 +282,7 @@ def main():
     test_transfer_parsing,
     test_reconciliation_stage_parsing,
     test_live_reconciliation_status,
+    test_completed_transfers_during_sync,
     test_healthy_journal_with_benign_errors,
     test_reauth_journal_with_merged_error_details,
     test_network_error_recovered_by_later_sync,

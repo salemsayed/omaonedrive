@@ -325,8 +325,11 @@ if [[ ${FAKE_INCOMPLETE_SYNC:-0} == 1 ]]; then
     echo '{"MESSAGE":"Starting a sync with Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788010000000"}'
   fi
 fi
-if [[ ${FAKE_TRANSFER:-0} == 1 ]]; then
+if [[ -n ${FAKE_TRANSFER:-} ]]; then
   echo '{"MESSAGE":"Downloading changes from Microsoft OneDrive","__REALTIME_TIMESTAMP":"1786788011000000"}'
+  echo '{"MESSAGE":"Uploading new file ./Docs/report.pdf","__REALTIME_TIMESTAMP":"1786788014000000"}'
+fi
+if [[ ${FAKE_TRANSFER:-} == completed ]]; then
   echo '{"MESSAGE":"Uploading new file ./Docs/report.pdf ... done","__REALTIME_TIMESTAMP":"1786788015000000"}'
 fi
 if [[ ${FAKE_RECONCILIATION:-0} == 1 ]]; then
@@ -512,8 +515,11 @@ touch "$test_home/.config/onedrive/refresh_token"
 FAKE_ACTIVE=inactive FAKE_INCOMPLETE_SYNC=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/paused.json"
 jq -e '.authenticated == true and .running == false and .syncing == false and .statusText == "Sync paused"' "$test_root/paused.json" >/dev/null
 
-FAKE_INCOMPLETE_SYNC=1 FAKE_TRANSFER=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/transfer.json"
+FAKE_INCOMPLETE_SYNC=1 FAKE_TRANSFER=active python3 "$root/onedrive-status.py" --limit 5 >"$test_root/transfer.json"
 jq -e '.syncing == true and .statusText == "Uploading report.pdf"' "$test_root/transfer.json" >/dev/null
+
+FAKE_INCOMPLETE_SYNC=1 FAKE_TRANSFER=completed python3 "$root/onedrive-status.py" --limit 5 >"$test_root/transfer-done.json"
+jq -e '.syncing == true and .statusText == "Syncing…"' "$test_root/transfer-done.json" >/dev/null
 
 FAKE_INCOMPLETE_SYNC=1 python3 "$root/onedrive-status.py" --limit 5 >"$test_root/syncing.json"
 jq -e '.syncing == true and .statusText == "Syncing…"' "$test_root/syncing.json" >/dev/null

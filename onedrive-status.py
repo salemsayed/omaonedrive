@@ -929,7 +929,7 @@ def journal_state(service, now=None, scope=USER_SCOPE, invocation_id=""):
   result["lastSyncTs"] = last_complete[0] if pass_syncing else max(last_complete[0], live_done[0])
   result["syncing"] = pass_syncing or live_syncing
   result["reauthRequired"] = last_reauth > last_complete
-  if last_transfer and (
+  if last_transfer and last_transfer_pos > pass_live_done and (
     (pass_syncing and last_transfer_pos >= pass_start)
     or (live_syncing and last_transfer_pos >= live_evidence)
   ):

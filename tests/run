@@ -94,6 +94,7 @@ else
   echo "QML harness SKIPPED (no qml6 on PATH)" >&2
 fi
 python3 "$root/tests/Journal.test.py"
+python3 "$root/tests/Recent.test.py"
 "$root/tests/Status.test.sh"
 
 # Integration: the argv the QML builds, run against the real helper on this

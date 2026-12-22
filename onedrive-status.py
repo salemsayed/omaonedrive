@@ -967,7 +967,8 @@ def scan_recent(path, limit):
           "sizeBytes": stat.st_size,
         }
         counter += 1
-        entry = (row["modifiedTs"], counter, row)
+        # Whole seconds would leave files of one second in walk order (#29).
+        entry = (stat.st_mtime_ns, counter, row)
         if len(recent) < limit:
           heapq.heappush(recent, entry)
         else:

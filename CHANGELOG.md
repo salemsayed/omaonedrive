@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.4 - 2026-12-22
+
+- Keep the newest files in the recent list, in the right order, when several
+  change within the same second.
+  Thanks to @GeoJang5 for reporting [#29](https://github.com/salemsayed/omaonedrive/issues/29).
+
 ## 1.9.3 - 2026-12-21
 
 - Stop showing completed uploads and downloads while the sync pass continues.
